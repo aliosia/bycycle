@@ -108,23 +108,44 @@ def compute_features_2d(sigs, fs, f_range, compute_features_kwargs=None, axis=0,
     n_jobs = cpu_count() if n_jobs == -1 else n_jobs
 
     if axis == 0:
-        # Compute each signal independently and in paralllel
-        with Pool(processes=n_jobs) as pool:
 
-            if len(kwargs) > 1:
-                # Map iterable sigs and kwargs together
-                mapping = pool.imap(partial(_proxy_2d, fs=fs, f_range=f_range,
-                                            return_samples=return_samples),
-                                    zip(sigs, kwargs))
+        # 1. Disable multiprocessing when n_jobs == 1
+        if n_jobs <= 1:
 
-            else:
-                # Only map sigs, kwargs are the same for each mapping
-                mapping = pool.imap(partial(compute_features, fs=fs, f_range=f_range,
-                                            return_samples=return_samples,
-                                            **kwargs[0]),
-                                    sigs)
+            dfs_features = []
+            for i, sig in enumerate(sigs):
 
-            dfs_features = list(progress_bar(mapping, progress, len(sigs)))
+                if len(kwargs) > 1:
+                    kw = kwargs[i]
+                    out = _proxy_2d((sig, kw), fs=fs, f_range=f_range,
+                                    return_samples=return_samples)
+                else:
+                    out = compute_features(sig, fs=fs, f_range=f_range,
+                                        return_samples=return_samples,
+                                        **kwargs[0])
+
+                dfs_features.append(out)
+
+            return dfs_features  # sequential result
+        
+        else:
+            # Compute each signal independently and in paralllel
+            with Pool(processes=n_jobs) as pool:
+
+                if len(kwargs) > 1:
+                    # Map iterable sigs and kwargs together
+                    mapping = pool.imap(partial(_proxy_2d, fs=fs, f_range=f_range,
+                                                return_samples=return_samples),
+                                        zip(sigs, kwargs))
+
+                else:
+                    # Only map sigs, kwargs are the same for each mapping
+                    mapping = pool.imap(partial(compute_features, fs=fs, f_range=f_range,
+                                                return_samples=return_samples,
+                                                **kwargs[0]),
+                                        sigs)
+
+                dfs_features = list(progress_bar(mapping, progress, len(sigs)))
 
     elif axis is None:
         # Compute features after flattening the 2d array (i.e. calculated across a 1d signal)
@@ -255,20 +276,39 @@ def compute_features_3d(sigs, fs, f_range, compute_features_kwargs=None, axis=0,
     kwargs = list(kwargs.flatten()) if isinstance(kwargs, np.ndarray) else [kwargs]
 
     if axis in [0, 1]:
+        
         # Independently across 2d slices along either the zeroth or first axis
         sigs = np.swapaxes(sigs, 0, 1) if axis == 1 else sigs
         kwargs = kwargs * np.shape(sigs)[0] if len(kwargs) == 1 else kwargs
 
-        with Pool(processes=n_jobs) as pool:
+        # 1. Disable multiprocessing when n_jobs == 1
+        if n_jobs <= 1:
 
-            mapping = pool.imap(partial(_proxy_3d, fs=fs, f_range=f_range,
-                                        return_samples=return_samples),
-                                zip(sigs, kwargs))
+            dfs_features = []
+            for i, sig in enumerate(sigs):
 
-            dfs_features = list(progress_bar(mapping, progress, len(sigs)))
+                if len(kwargs) > 1:
+                    kw = kwargs[i]
+                    out = _proxy_3d((sig, kw), fs=fs, f_range=f_range,
+                                    return_samples=return_samples)
+                else:
+                    out = compute_features(sig, fs=fs, f_range=f_range,
+                                        return_samples=return_samples,
+                                        **kwargs[0])
 
-        # Swap the first two axes to return original shape
-        dfs_features = [list(dfs) for dfs in zip(*dfs_features)] if axis == 1 else dfs_features
+                dfs_features.append(out)
+
+        else: 
+            with Pool(processes=n_jobs) as pool:
+
+                mapping = pool.imap(partial(_proxy_3d, fs=fs, f_range=f_range,
+                                            return_samples=return_samples),
+                                    zip(sigs, kwargs))
+
+                dfs_features = list(progress_bar(mapping, progress, len(sigs)))
+
+            # Swap the first two axes to return original shape
+            dfs_features = [list(dfs) for dfs in zip(*dfs_features)] if axis == 1 else dfs_features
 
     elif axis == (0, 1):
         # Independently across the first two axes (i.e. for each signal)
