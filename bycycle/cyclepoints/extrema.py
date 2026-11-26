@@ -89,49 +89,42 @@ def find_extrema(sig, fs, f_range, boundary=0, first_extrema='peak',
     rise_xs = find_flank_zerox(sig_filt, 'rise')
     decay_xs = find_flank_zerox(sig_filt, 'decay')
 
-    # Compute number of peaks and troughs
-    if rise_xs[-1] > decay_xs[-1]:
-        n_peaks = len(rise_xs) - 1
-        n_troughs = len(decay_xs)
-    else:
-        n_peaks = len(rise_xs)
-        n_troughs = len(decay_xs) - 1
+    # A window with no alternating rise and decay has no cycle to mark.
+    if len(rise_xs) == 0 or len(decay_xs) == 0:
+        return np.array([], dtype=int), np.array([], dtype=int)
 
-    # Calculate peak samples
-    peaks = np.zeros(n_peaks, dtype=int)
-    _decay_xs = decay_xs.copy()
-    for p_idx in range(n_peaks):
+    def _next_crossing(crossings, after):
+        for idx, sample in enumerate(crossings):
+            if sample > after:
+                return sample, crossings[idx:]
+        return None, crossings
 
-        # Calculate the sample range between the most recent zero rise and the next zero decay
-        last_rise = rise_xs[p_idx]
+    # Peaks sit between a rise and the next decay. Stop when a rise has no later decay:
+    # the old code took argmax of that empty slice and crashed the score step.
+    peak_list = []
+    remaining_decays = decay_xs
+    for last_rise in rise_xs:
+        next_decay, remaining_decays = _next_crossing(remaining_decays, last_rise)
+        if next_decay is None:
+            break
+        segment = sig[last_rise:next_decay]
+        if segment.size == 0:
+            break
+        peak_list.append(int(np.argmax(segment) + last_rise))
 
-        for idx, decay in enumerate(_decay_xs):
-            if decay > last_rise:
-                _decay_xs = _decay_xs[idx:]
-                break
+    trough_list = []
+    remaining_rises = rise_xs
+    for last_decay in decay_xs:
+        next_rise, remaining_rises = _next_crossing(remaining_rises, last_decay)
+        if next_rise is None:
+            break
+        segment = sig[last_decay:next_rise]
+        if segment.size == 0:
+            break
+        trough_list.append(int(np.argmin(segment) + last_decay))
 
-        next_decay = _decay_xs[0]
-
-        # Identify time of peak
-        peaks[p_idx] = np.argmax(sig[last_rise:next_decay]) + last_rise
-
-    # Calculate trough samples
-    troughs = np.zeros(n_troughs, dtype=int)
-    _rise_xs = rise_xs.copy()
-    for t_idx in range(n_troughs):
-
-        # Calculate the sample range between the most recent zero decay and the next zero rise
-        last_decay = decay_xs[t_idx]
-
-        for idx, rise in enumerate(_rise_xs):
-            if rise > last_decay:
-                _rise_xs = _rise_xs[idx:]
-                break
-
-        next_rise = _rise_xs[0]
-
-        # Identify time of trough
-        troughs[t_idx] = np.argmin(sig[last_decay:next_rise]) + last_decay
+    peaks = np.asarray(peak_list, dtype=int)
+    troughs = np.asarray(trough_list, dtype=int)
 
     # Remove padding
     peaks = peaks - int(np.ceil(filt_len/2))
@@ -142,6 +135,8 @@ def find_extrema(sig, fs, f_range, boundary=0, first_extrema='peak',
     troughs = troughs[np.logical_and(troughs > boundary, troughs < sig_len - boundary)]
 
     # Force the first extrema to be as desired & assure equal # of peaks and troughs
+    if len(peaks) == 0 or len(troughs) == 0:
+        return np.array([], dtype=int), np.array([], dtype=int)
     if first_extrema == 'peak':
         troughs = troughs[1:] if peaks[0] > troughs[0] else troughs
         peaks = peaks[:-1] if peaks[-1] > troughs[-1] else peaks

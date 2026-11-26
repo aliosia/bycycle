@@ -51,6 +51,10 @@ def find_zerox(sig, peaks, troughs):
     >>> rises, decays = find_zerox(sig, peaks, troughs)
     """
 
+    # No extrema means no zero-crossings between them.
+    if len(peaks) == 0 or len(troughs) == 0:
+        return np.array([], dtype=int), np.array([], dtype=int)
+
     # Calculate the number of rises and decays
     n_rises = len(peaks)
     n_decays = len(troughs)
